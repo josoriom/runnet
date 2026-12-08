@@ -42,6 +42,18 @@ impl Tensor {
         }
     }
 
+    pub fn from_bools(shape: impl Into<Vec<usize>>, values: impl AsRef<[bool]>) -> Self {
+        let values = values
+            .as_ref()
+            .iter()
+            .map(|value| i64::from(*value))
+            .collect();
+        Self {
+            shape: shape.into(),
+            values: Values::Int(values),
+        }
+    }
+
     pub fn shape(&self) -> &[usize] {
         &self.shape
     }
@@ -90,6 +102,10 @@ impl Tensor {
             Values::Int(values) => Ok(values),
             Values::Float(_) => Err(Error::wrong_type("ints", "floats")),
         }
+    }
+
+    pub fn to_bools(&self) -> Result<Vec<bool>, Error> {
+        Ok(self.ints()?.iter().map(|value| *value != 0).collect())
     }
 
     pub(crate) fn to_floats(&self) -> Vec<f32> {

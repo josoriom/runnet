@@ -43,6 +43,13 @@ fn read_tensor(value: &Value) -> Tensor {
         .collect();
     let numbers = value["values"].as_array().expect("values");
     match value["kind"].as_str() {
+        Some("bool") => Tensor::from_bools(
+            shape,
+            numbers
+                .iter()
+                .map(|number| number.as_i64().expect("bool") != 0)
+                .collect::<Vec<_>>(),
+        ),
         Some("int") => Tensor::from_ints(
             shape,
             numbers
@@ -116,6 +123,90 @@ fn arithmetic_layers_match_onnx() {
 #[test]
 fn compare_layers_match_onnx() {
     assert_case("compare");
+}
+
+#[test]
+fn mod_layers_match_onnx() {
+    assert_case("mod");
+}
+
+#[test]
+fn bool_inputs_match_onnx() {
+    assert_case("bool");
+}
+
+#[test]
+fn bool_mask_and_mod_shape_match_onnx() {
+    assert_case("mod_mask");
+}
+
+#[test]
+fn bools_make_a_tensor_and_come_back() {
+    let tensor = Tensor::from_bools([2], [true, false]);
+
+    assert_eq!(tensor.shape(), [2]);
+    assert_eq!(tensor.to_bools().expect("bools"), [true, false]);
+}
+
+#[test]
+fn an_empty_bool_tensor_is_allowed() {
+    let tensor = Tensor::from_bools([0], []);
+
+    assert!(tensor.to_bools().expect("bools").is_empty());
+}
+
+#[test]
+fn floats_are_not_read_as_bools() {
+    assert!(Tensor::from_floats([1], [1.0]).to_bools().is_err());
+}
+
+fn run_mod_edges(left: [i64; 5], right: [i64; 5], x: [f32; 2]) -> Vec<Tensor> {
+    Model::load(format!("{}/mod_edges.onnx", FOLDER))
+        .expect("model")
+        .run([
+            Tensor::from_ints([5], left),
+            Tensor::from_ints([5], right),
+            Tensor::from_floats([2], x),
+        ])
+        .expect("run")
+}
+
+#[test]
+fn mod_follows_the_divisor_sign_and_fmod_follows_the_dividend_sign() {
+    let outputs = run_mod_edges([7, -7, 7, -7, 5], [3, 3, -3, -3, 0], [0.0; 2]);
+
+    assert_eq!(outputs[0].ints().expect("ints")[..4], [1, 2, -2, -1]);
+    assert_eq!(outputs[1].ints().expect("ints")[..4], [1, -1, 1, -1]);
+}
+
+#[test]
+fn mod_by_zero_gives_zero() {
+    let outputs = run_mod_edges([7, -7, 7, -7, 5], [3, 3, -3, -3, 0], [0.0; 2]);
+
+    assert_eq!(outputs[0].ints().expect("ints")[4], 0);
+    assert_eq!(outputs[1].ints().expect("ints")[4], 0);
+}
+
+#[test]
+fn mod_of_floats_and_ints_gives_floats() {
+    let outputs = run_mod_edges([0; 5], [1; 5], [7.5, -7.5]);
+
+    assert_eq!(outputs[2].floats().expect("floats"), [1.5, -1.5]);
+}
+
+#[test]
+fn float_mod_without_fmod_is_refused() {
+    let model = Model::load(format!("{}/float_mod.onnx", FOLDER)).expect("model");
+
+    let result = model.run([
+        Tensor::from_floats([2], [1.0, 2.0]),
+        Tensor::from_floats([2], [1.0, 1.0]),
+    ]);
+
+    assert!(matches!(
+        result,
+        Err(runnet::Error::WrongInput { layer: Some(layer), .. }) if layer == "Mod"
+    ));
 }
 
 #[test]

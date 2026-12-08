@@ -14,6 +14,8 @@ enum ArithmeticKind {
     Pow,
     Max,
     Min,
+    Mod,
+    Fmod,
 }
 
 struct ArithmeticLayer {
@@ -29,6 +31,8 @@ pub(crate) fn find_layer(node: &NodeFile) -> Option<Box<dyn Layer>> {
         "Pow" => ArithmeticKind::Pow,
         "Max" => ArithmeticKind::Max,
         "Min" => ArithmeticKind::Min,
+        "Mod" if node.get_int("fmod", 0) == 1 => ArithmeticKind::Fmod,
+        "Mod" => ArithmeticKind::Mod,
         _ => return None,
     };
     Some(Box::new(ArithmeticLayer { kind }))
@@ -71,6 +75,10 @@ impl ArithmeticLayer {
             ArithmeticKind::Div => combine(left, right, |a: f32, b| a / b)?,
             ArithmeticKind::Max => combine(left, right, |a: f32, b| a.max(b))?,
             ArithmeticKind::Min => combine(left, right, |a: f32, b| a.min(b))?,
+            ArithmeticKind::Fmod => combine(left, right, |a: f32, b| a % b)?,
+            ArithmeticKind::Mod => {
+                return Err(Error::wrong_input("floats need fmod set to 1"));
+            }
         };
         Ok(Tensor::from_floats(shape, values))
     }
@@ -83,11 +91,24 @@ impl ArithmeticLayer {
             ArithmeticKind::Div => combine(left, right, |a: i64, b| a.checked_div(b).unwrap_or(0))?,
             ArithmeticKind::Max => combine(left, right, |a: i64, b| a.max(b))?,
             ArithmeticKind::Min => combine(left, right, |a: i64, b| a.min(b))?,
+            ArithmeticKind::Fmod => {
+                combine(left, right, |a: i64, b| a.checked_rem(b).unwrap_or(0))?
+            }
+            ArithmeticKind::Mod => combine(left, right, get_floored_remainder)?,
             ArithmeticKind::Pow => {
                 combine(left, right, |a: i64, b| a.wrapping_pow(b.max(0) as u32))?
             }
         };
         Ok(Tensor::from_ints(shape, values))
+    }
+}
+
+fn get_floored_remainder(a: i64, b: i64) -> i64 {
+    let remainder = a.checked_rem(b).unwrap_or(0);
+    if remainder != 0 && (remainder < 0) != (b < 0) {
+        remainder + b
+    } else {
+        remainder
     }
 }
 

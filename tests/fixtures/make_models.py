@@ -30,6 +30,8 @@ def get_float(name, value):
 
 
 def get_kind(values):
+    if values.dtype == np.bool_:
+        return TensorProto.BOOL
     return TensorProto.INT64 if np.issubdtype(values.dtype, np.integer) else TensorProto.FLOAT
 
 
@@ -62,9 +64,10 @@ def save_case(name, nodes, inputs, outputs, weights, opset=OPSET, listed_weights
 def get_listed(name, values):
     values = np.asarray(values)
     is_int = np.issubdtype(values.dtype, np.integer) or values.dtype == np.bool_
+    kind = "bool" if values.dtype == np.bool_ else "int" if is_int else "float"
     return {
         "name": name,
-        "kind": "int" if is_int else "float",
+        "kind": kind,
         "shape": list(values.shape),
         "values": values.reshape(-1).astype(np.int64 if is_int else np.float32).tolist(),
     }
@@ -177,6 +180,68 @@ def make_compare_case():
     }
     weights = [get_ints("left_int", [[1, 5, 3], [4, 2, 6]]), get_ints("right_int", [3, 3, 3])]
     save_case("compare", nodes, inputs, [node.output[0] for node in nodes], weights)
+
+
+def make_mod_case():
+    nodes = [
+        helper.make_node("Mod", ["left_int", "right_int"], ["mod_int"]),
+        helper.make_node("Mod", ["left_int", "right_int"], ["fmod_int"], fmod=1),
+        helper.make_node("Mod", ["left_int", "three_int"], ["mod_scalar"]),
+        helper.make_node("Mod", ["x", "row"], ["fmod_float"], fmod=1),
+        helper.make_node("Mod", ["seven", "right_int"], ["mod_scalar_left"]),
+        helper.make_node("Mod", ["column_int", "right_int"], ["mod_both_broadcast"]),
+    ]
+    inputs = {"x": np.round(RANDOM.standard_normal((2, 4)) * 5, 2).astype(np.float32)}
+    weights = [
+        get_ints("left_int", [[7, -7, 7, -7], [9, -9, 0, 5]]),
+        get_ints("right_int", [3, 3, -3, -3]),
+        get_ints("three_int", -4),
+        get_ints("seven", 7),
+        get_ints("column_int", [[5], [-5]]),
+        get_weight("row", np.array([1.5, -2.0, 3.0, 0.7], dtype=np.float32)),
+    ]
+    save_case("mod", nodes, inputs, [node.output[0] for node in nodes], weights)
+
+
+def make_bool_case():
+    nodes = [
+        helper.make_node("Not", ["flags"], ["not"]),
+        helper.make_node("Where", ["flags", "a", "b"], ["where"]),
+        helper.make_node("And", ["flags", "not"], ["and"]),
+    ]
+    inputs = {
+        "flags": np.array([[True, False, True], [False, False, True]]),
+        "a": np.array([[1, 2, 3], [4, 5, 6]], dtype=np.float32),
+        "b": np.array([[-1, -2, -3], [-4, -5, -6]], dtype=np.float32),
+    }
+    save_case("bool", nodes, inputs, [node.output[0] for node in nodes], [])
+
+
+def make_mod_edges_models():
+    inputs = {"left": np.array([7, -7, 7, -7, 5], dtype=np.int64), "right": np.array([3, 3, -3, -3, 0], dtype=np.int64), "x": np.zeros(2, np.float32)}
+    nodes = [
+        helper.make_node("Mod", ["left", "right"], ["floored"]),
+        helper.make_node("Mod", ["left", "right"], ["truncated"], fmod=1),
+        helper.make_node("Mod", ["x", "three_int"], ["mixed"], fmod=1),
+    ]
+    save_model("mod_edges", build_model("mod_edges", nodes, inputs, ["floored", "truncated", "mixed"], [get_ints("three_int", 3)]))
+    floats = {"x": np.zeros(2, np.float32), "y": np.ones(2, np.float32)}
+    save_model("float_mod", build_model("float_mod", [helper.make_node("Mod", ["x", "y"], ["z"])], floats, ["z"], []))
+
+
+def make_mod_mask_case():
+    nodes = [
+        helper.make_node("Mod", ["shape_top", "shape_bottom"], ["shape"]),
+        helper.make_node("Reshape", ["flat", "shape"], ["grid"]),
+        helper.make_node("Not", ["mask"], ["hidden"]),
+        helper.make_node("Where", ["hidden", "zero", "grid"], ["masked"]),
+    ]
+    inputs = {
+        "flat": np.arange(1, 7, dtype=np.float32),
+        "mask": np.array([[True, False, True], [True, True, False]]),
+    }
+    weights = [get_ints("shape_top", [8, 9]), get_ints("shape_bottom", [6, 6]), get_float("zero", 0.0)]
+    save_case("mod_mask", nodes, inputs, ["shape", "grid", "hidden", "masked"], weights)
 
 
 def make_conv_case():
@@ -587,4 +652,8 @@ if __name__ == "__main__":
     make_weights_case()
     make_graph_case()
     make_small_model_case()
+    make_mod_case()
+    make_bool_case()
+    make_mod_mask_case()
+    make_mod_edges_models()
     make_error_models()
